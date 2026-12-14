@@ -580,14 +580,14 @@ async function fetchDshReleases(profileDir, preferredRegistry, force) {
 
 /**
  * Highest DSH release accepted by a range list. Used to summarize a possibly
- * long `a || b || c` requirement as one "supported up to X" label. Empty range
- * list means unrestricted (no upper bound). Prerelease DSH builds never count
- * as the upper bound; a range that only admits prereleases reports ''.
+ * long `a || b || c` requirement as one "supported up to X" label.
+ * Every published version participates, including rc and other prerelease
+ * versions: a higher semver is a newer DSH. Empty range list means unrestricted
+ * (no upper bound); no compatible release reports ''.
  */
 function maxSupportedDsh(releases, dshRanges) {
   if (!dshRanges || dshRanges.length === 0) return null
   for (const release of releases) {
-    if (release.prerelease) continue
     const ok = dshRanges.every((range) => satisfiesRange(release.version, range) === true)
     if (ok) return release.version
   }
@@ -629,13 +629,12 @@ async function fetchPackageRanges(profileDir, pkgName, wantedVersions, preferred
 /**
  * Highest published DSH release every listed plugin range accepts.
  * `ranges` entries: {name, dshRanges}. Empty range list = unrestricted.
- * Prerelease DSH builds are excluded from the ceiling.
+ * Versions are ordered newest-first; rc and other prerelease versions count.
  */
 function safeCeiling(releases, ranges) {
   let safeLatest = ''
   const blockers = []
   for (const release of releases) {
-    if (release.prerelease) continue
     const blocking = []
     for (const entry of ranges) {
       if (!entry.dshRanges || entry.dshRanges.length === 0) continue

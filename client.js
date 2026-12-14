@@ -225,13 +225,13 @@ window.__ModuleLoader__.load((() => {
        * range only appears behind the 详情 toggle.
        *   null  -> 不限版本 (no engines/peer constraint at all)
        *   'x.y.z' -> 最高支持 x.y.z（含）
-       *   ''    -> 范围存在但不接受任何已发布正式版
+       *   ''    -> 没有匹配该范围的已发布 DSH 版本
        *   undefined -> 上限未知，退回原始范围（可能很长，由详情承载）
        */
       function rangeSummary(range, max) {
         if (max === null) return { text: '不限 DSH 版本', complex: false }
         if (typeof max === 'string' && max) return { text: '最高支持 DSH ' + max, complex: true }
-        if (max === '') return { text: '不接受任何已发布正式版 DSH', complex: true }
+        if (max === '') return { text: '没有匹配该范围的已发布 DSH 版本', complex: true }
         const raw = String(range || '').trim()
         if (!raw || raw === '*') return { text: '不限 DSH 版本', complex: false }
         return { text: '支持 DSH ' + raw, complex: raw.length > 24 || raw.indexOf('||') !== -1 }
@@ -1062,7 +1062,7 @@ window.__ModuleLoader__.load((() => {
         } else if (store.dshVersion && store.phase === 'ready') {
           notices.push(h('div', { className: 'dpu-safe', key: 'safe-idle' },
             h('div', { className: 'dpu-safe-main' },
-              '当前 DSH ', h('b', null, store.dshVersion), ' · 安全升级上限暂未算出（registry 不可达时隐藏）')))
+              '当前 DSH ', h('b', null, store.dshVersion), ' · 暂时无法获取版本信息，请点击“检查更新”重试')))
         }
         if (store.error) notices.push(h('div', { className: 'dpu-notice dpu-notice-error', key: 'error' },
           h('div', { className: 'dpu-notice-text' }, '无法读取插件列表:' + store.error),
@@ -1149,7 +1149,6 @@ window.__ModuleLoader__.load((() => {
           }, versions.map((entry) => {
             const info = ranges[entry.version]
             const marks = []
-            if (entry.prerelease) marks.push('预发布')
             if (entry.deprecated) marks.push('已弃用')
             if (entry.incompatible) marks.push('不兼容')
             else if (info && info.compatibleWithCurrent === true) marks.push('兼容当前 DSH')
@@ -1160,7 +1159,7 @@ window.__ModuleLoader__.load((() => {
             const rangeText = !info ? ''
               : info.dshMax === null ? 'DSH 不限'
               : typeof info.dshMax === 'string' && info.dshMax ? 'DSH ≤ ' + info.dshMax
-              : info.dshMax === '' ? '不支持正式版 DSH'
+              : info.dshMax === '' ? '没有匹配的已发布 DSH 版本'
               : (info.dshRange && info.dshRange !== '*' ? 'DSH ' + info.dshRange : 'DSH 不限')
             const label = entry.version
               + (rangeText ? ' [' + rangeText + ']' : '')

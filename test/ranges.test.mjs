@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = readFileSync(join(here, '..', 'index.js'), 'utf8')
@@ -128,9 +129,14 @@ r = safeCeiling(releases, [
 ])
 assert.equal(r.safeLatest, '0.3.0')
 assert.deepEqual(r.blockers, ['a', 'b']); passed += 1
-// prerelease releases are skipped even when ranges accept them
+// prerelease releases count like every other published version
 r = safeCeiling([{ version: '0.5.0-rc.1', prerelease: true }, { version: '0.4.0', prerelease: false }], [{ name: 'a', dshRanges: [] }])
-assert.equal(r.safeLatest, '0.4.0'); passed += 1
+assert.equal(r.safeLatest, '0.5.0-rc.1'); passed += 1
+r = safeCeiling([{ version: '0.2.2-rc.6', prerelease: true }, { version: '0.2.2-rc.5', prerelease: true }], [{ name: 'a', dshRanges: [] }])
+assert.equal(r.safeLatest, '0.2.2-rc.6'); passed += 1
+// A bounded range still decides which rc is the highest compatible version.
+r = safeCeiling([{ version: '0.3.0-rc.1', prerelease: true }, { version: '0.2.2-rc.6', prerelease: true }], [{ name: 'a', dshRanges: ['>=0.2.2-0 <0.3.0'] }])
+assert.equal(r.safeLatest, '0.3.0-rc.1'); passed += 1
 // unparseable range blocks (treated as not satisfied)
 r = safeCeiling(releases, [{ name: 'a', dshRanges: ['garbage'] }])
 assert.equal(r.safeLatest, '')
@@ -146,12 +152,32 @@ assert.equal(maxSupportedDsh(releases, ['>=0.2.2-0 <0.3.0 || >=0.4.0']), '0.4.0'
 assert.equal(maxSupportedDsh(releases, ['<0.3.2']), '0.3.0'); passed += 1
 // multiple ranges must ALL accept (AND across sources)
 assert.equal(maxSupportedDsh(releases, ['<0.4.0', '<0.3.2']), '0.3.0'); passed += 1
-// prerelease releases never count as the upper bound
-assert.equal(maxSupportedDsh([{ version: '0.5.0-rc.1', prerelease: true }, { version: '0.4.0', prerelease: false }], ['>=0.4.0']), '0.4.0'); passed += 1
-assert.equal(maxSupportedDsh([{ version: '0.5.0-rc.1', prerelease: true }], ['*']), ''); passed += 1
+// prerelease releases count as upper bounds too
+assert.equal(maxSupportedDsh([{ version: '0.5.0-rc.1', prerelease: true }, { version: '0.4.0', prerelease: false }], ['>=0.4.0']), '0.5.0-rc.1'); passed += 1
+assert.equal(maxSupportedDsh([{ version: '0.5.0-rc.1', prerelease: true }], ['*']), '0.5.0-rc.1'); passed += 1
+assert.equal(maxSupportedDsh([{ version: '0.2.2-rc.6', prerelease: true }, { version: '0.2.2-rc.5', prerelease: true }], ['*']), '0.2.2-rc.6'); passed += 1
 // no release satisfies -> ''
 assert.equal(maxSupportedDsh(releases, ['>=9.0.0']), ''); passed += 1
 // unparseable range -> '' (satisfiesRange returns null, treated as not satisfied)
 assert.equal(maxSupportedDsh(releases, ['garbage']), ''); passed += 1
 
 console.log(`ranges.test.mjs: ${passed} assertions passed`)
+
+// Compare with the exact semver semantics used by DSH. The parity dependency
+// is optional so the plugin's tests still run without external packages.
+try {
+  const require = createRequire(import.meta.url)
+  const semver = require('semver')
+  for (const [version, range] of [
+    ['0.2.2-rc.5', '>=0.2.2-0 <0.3.0'],
+    ['0.2.2-rc.6', '>=0.2.2-0 <0.3.0'],
+    ['0.3.0-rc.1', '<0.3.0'],
+    ['0.3.0-rc.1', '^0.2.2-0'],
+    ['0.2.2-rc.5', '*'],
+  ]) {
+    assert.equal(satisfiesRange(version, range), semver.satisfies(version, range, { includePrerelease: true }))
+  }
+  console.log('ranges.test.mjs: DSH includePrerelease parity checks passed')
+} catch (error) {
+  if (error && error.code !== 'MODULE_NOT_FOUND') throw error
+}

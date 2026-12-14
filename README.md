@@ -32,7 +32,7 @@ Only **third-party plugins** are listed (built-in plugins ship with DSH and cann
 
 1. **Installed version's DSH upper bound** — each row shows one short "最高支持 DSH x.y.z" label; long `||` ranges are collapsed, with the full expression behind a 详情 toggle.
 2. **Every candidate version's DSH range** — the version dropdown marks each entry "compatible / incompatible with current DSH" plus its concrete supported range.
-3. **Safe DSH ceiling** — a banner shows the newest DSH release all installed plugins accept right now, the ceiling after the default update targets are applied, and which plugins block anything higher.
+3. **Safe DSH ceiling** — a banner shows the newest DSH release all installed plugins accept right now, the ceiling after the default update targets are applied, and which plugins block anything higher. Every published version participates, including `rc`; a higher version number is newer.
 4. **Compatible-first default** — the dropdown pre-selects the newest version compatible with your current DSH (marked "推荐"), not blindly the newest; when no candidate is compatible nothing is pre-selected.
 5. **Cached results** — the last sweep is saved locally and restored on reopen; a fresh auto-check only runs when results are missing or older than 6 hours, or on demand via 检查更新.
 6. **Batch update** — queues every upgradable plugin at its default target, installs one at a time with live progress; the queue is memory-only.

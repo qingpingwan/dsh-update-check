@@ -52,7 +52,7 @@ globalThis.fetch = async (url) => {
     safeCalls.push(targets)
     return { ok: true, json: async () => ({
       dshVersion: '0.2.2-rc.5', releaseCount: 9,
-      safeNow: '0.3.2', blockersNow: ['dsh-meme@0.1.78'],
+      safeNow: '0.3.2-rc.1', blockersNow: ['dsh-meme@0.1.78'],
       safeAfter: '0.3.2', blockersAfter: ['dsh-meme@0.1.78'],
     }) }
   }
@@ -248,7 +248,7 @@ must('lists newer versions first', selects[0] && selects[0].children.map((o) => 
 console.log('\n--- compatibility features ---')
 must('header shows current DSH version', flat.includes('DSH 0.2.2-rc.5'))
 must('row shows installed DSH upper-bound summary', flat.includes('最高支持 DSH 0.3.2') || flat.includes('支持 DSH') , flat.slice(0, 200))
-must('safe ceiling banner renders', flat.includes('可安全升级到') && flat.includes('0.3.2'))
+must('safe ceiling banner renders an rc release', flat.includes('可安全升级到') && flat.includes('0.3.2-rc.1'))
 must('banner names the blocking plugin', flat.includes('dsh-meme@0.1.78'))
 const memeSelect = selects.find((s) => s.children.some((o) => o.props.value === '0.1.79'))
 must('default selection is the compatible version, not the newest', memeSelect && memeSelect.props.value === '0.1.79', memeSelect && memeSelect.props.value)
