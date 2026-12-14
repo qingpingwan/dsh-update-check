@@ -29,9 +29,42 @@ globalThis.localStorage = {
   removeItem(k) { storage.delete(k) },
 }
 const fetchCalls = []
+const rangeMap = {
+  'dsh-meme': {
+    '0.1.80': { dshRanges: ['>=0.2.2-0 <0.3.0'], compatibleWithCurrent: false },
+    '0.1.79': { dshRanges: ['>=0.2.2-0 <0.4.0'], compatibleWithCurrent: true },
+  },
+  'dsh-claude-style': { '0.99.0': { dshRanges: ['>=0.2.2-0 <0.4.0'], compatibleWithCurrent: true } },
+  'dsh-synapse': { '0.99.0': { dshRanges: ['>=0.2.2-0 <0.4.0'], compatibleWithCurrent: true } },
+  'dsh-plugin-guide': { '0.5.11': { dshRanges: ['>=0.2.2-0 <0.4.0'], compatibleWithCurrent: true } },
+}
+const safeCalls = []
 globalThis.fetch = async (url) => {
-  fetchCalls.push(String(url))
-  return { ok: true, json: async () => ({ installedAt: { 'dsh-meme': 1794186245313, 'billion-context': 1794185473927 }, info: { 'billion-context': { description: '超长上下文压缩', version: '0.1.209' }, 'my-git-plugin': { description: 'Git 安装的插件' } } }) }
+  const text = String(url)
+  fetchCalls.push(text)
+  const query = new URL(text, 'http://x/').searchParams
+  const action = query.get('action')
+  if (action === 'pkg-ranges') {
+    return { ok: true, json: async () => ({ name: query.get('name'), dshVersion: '0.2.2-rc.5', versions: rangeMap[query.get('name')] || {} }) }
+  }
+  if (action === 'safe-dsh') {
+    const targets = (query.get('targets') || '').split(',').filter(Boolean)
+    safeCalls.push(targets)
+    return { ok: true, json: async () => ({
+      dshVersion: '0.2.2-rc.5', releaseCount: 9,
+      safeNow: '0.3.2', blockersNow: ['dsh-meme@0.1.78'],
+      safeAfter: '0.3.2', blockersAfter: ['dsh-meme@0.1.78'],
+    }) }
+  }
+  return { ok: true, json: async () => ({
+    dshVersion: '0.2.2-rc.5',
+    installedAt: { 'dsh-meme': 1794186245313, 'billion-context': 1794185473927 },
+    info: {
+      'dsh-meme': { version: '0.1.78', dshRange: '>=0.2.2-0 <0.4.0', dshRanges: ['>=0.2.2-0 <0.4.0'] },
+      'billion-context': { description: '超长上下文压缩', version: '0.1.209' },
+      'my-git-plugin': { description: 'Git 安装的插件' },
+    },
+  }) }
 }
 
 // ---------- tiny React ----------
@@ -143,7 +176,11 @@ const vm = await import('node:vm')
 vm.runInThisContext(source, { filename: 'client.js' })
 const client = captured
 console.log('id:', client.id)
-const module = client.factory((name) => { if (name === 'react') return React; throw new Error('unexpected require ' + name) })
+const module = client.factory((name) => {
+  if (name === 'react') return React
+  if (name === '@deepseek-ai/dsh-client-ui-primitives') throw new Error('not injected in smoke')
+  throw new Error('unexpected require ' + name)
+})
 client.factory.require = null
 module.apply(ctx)
 console.log('registered:', registrations.map((r) => r.options.id + '@' + r.options.order + '/' + r.options.label))
@@ -202,10 +239,34 @@ console.log(flat.replace(/\s+/g, ' ').slice(0, 600))
 console.log('concurrency: maxInFlight=' + stats.listMax + ' calls=' + stats.listCalls)
 console.log('fetch:', fetchCalls[0])
 
-const selects = findAll(tree, (n) => n.type === 'select' && n.props.title === '选择要升级到的版本')
+const selects = findAll(tree, (n) => n.type === 'select' && /选择要升级到的版本/.test(n.props.title || ''))
 console.log('version selects:', selects.length, selects[0] ? selects[0].children.map((o) => o.props.value) : null)
 must('offers a version picker for outdated rows', selects.length >= 1, selects.length)
 must('lists newer versions first', selects[0] && selects[0].children.map((o) => o.props.value)[0] === '0.1.80')
+
+// --- requirements 1-4: ranges, safe ceiling, compatible default ---
+console.log('\n--- compatibility features ---')
+must('header shows current DSH version', flat.includes('DSH 0.2.2-rc.5'))
+must('row shows installed package DSH range', flat.includes('支持 DSH') && flat.includes('>=0.2.2-0 <0.4.0'))
+must('safe ceiling banner renders', flat.includes('DSH 安全升级上限') && flat.includes('0.3.2'))
+must('banner names the blocking plugin', flat.includes('dsh-meme@0.1.78'))
+const memeSelect = selects.find((s) => s.children.some((o) => o.props.value === '0.1.79'))
+must('default selection is the compatible version, not the newest', memeSelect && memeSelect.props.value === '0.1.79', memeSelect && memeSelect.props.value)
+must('option marks compatible candidate', memeSelect && textOf(memeSelect.children.find((o) => o.props.value === '0.1.79')).includes('兼容当前 DSH'))
+must('option marks incompatible candidate', memeSelect && textOf(memeSelect.children.find((o) => o.props.value === '0.1.80')).includes('不兼容'))
+must('option marks recommended default', memeSelect && textOf(memeSelect.children.find((o) => o.props.value === '0.1.79')).includes('推荐'))
+must('safe-dsh called with default targets', safeCalls.length > 0 && safeCalls[0].includes('dsh-meme@0.1.79'), safeCalls[0])
+
+// --- requirement 6: sidebar entry relabelled ---
+const sidebarReg = registrations.find((r) => r.options.name === 'sidebar.panellist' && r.options.id === 'plugins')
+must('sidebar entry shadows core id with new label', !!sidebarReg && sidebarReg.options.label === '插件和更新', sidebarReg && sidebarReg.options.label)
+const iconNode = sidebarReg && sidebarReg.render({ size: 20 })
+must('sidebar icon renders an svg fallback', !!iconNode && iconNode.type === 'svg')
+
+// --- requirement 5: primary button uses theme-aware tokens ---
+must('primary button text uses label-primary-foreground token', source.includes('--dsw-alias-label-primary-foreground'))
+must('primary button fill uses button-primary-fill token', source.includes('--dsw-alias-button-primary-fill'))
+must('no hardcoded white-on-brand button', !/\.dpu-btn-primary\s*\{[^}]*#fff/i.test(source))
 
 // --- search filter ---
 const search = findAll(tree, (n) => n.type === 'input')[0]
@@ -257,6 +318,7 @@ console.log('final queue:', (flat.match(/更新队列 ·[^表]*/) || [''])[0].tr
 console.log('update order:', stats.updateOrder.slice(), 'maxConcurrentUpdates=' + stats.updateMax)
 must('updates run one at a time', stats.updateMax === 1, stats.updateMax)
 must('every batched update ran', stats.updateOrder.length >= 3, stats.updateOrder.length)
+must('single update used the compatible default version', calls.some((c) => c[0] === 'updateBundle' && c[1] === 'dsh-meme' && c[2] === '0.1.79'), calls.filter((c) => c[0] === 'updateBundle'))
 console.log('all succeeded:', (flat.split('已完成').length - 1) + ' done tags')
 
 // --- nothing about the queue is persisted: a restart starts empty ---
@@ -285,8 +347,8 @@ tree = renderTree()
 flat = textOf(tree)
 console.log('\n--- page size 10 ---')
 console.log(flat.replace(/\s+/g, ' ').slice(-260))
-console.log('prefs:', localStorage.getItem('dsh-plugin-update-hub:prefs'))
-must('page size is remembered', JSON.parse(localStorage.getItem('dsh-plugin-update-hub:prefs') || '{}').pageSize === 10)
+console.log('prefs:', localStorage.getItem('dsh-update-check:prefs'))
+must('page size is remembered', JSON.parse(localStorage.getItem('dsh-update-check:prefs') || '{}').pageSize === 10)
 
 // --- the manager's remote namespace mounts after us (fresh app start) ---
 console.log('\n--- late manager ---')
@@ -303,12 +365,16 @@ delete remoteMock.pluginManager
 services.delete('remote.pluginManager')
 vm.runInThisContext(source + '\n//# late', { filename: 'client-late.js' })
 const lateClient = captured
-const lateModule = lateClient.factory((name) => { if (name === 'react') return React; throw new Error('unexpected require ' + name) })
+const lateModule = lateClient.factory((name) => {
+  if (name === 'react') return React
+  if (name === '@deepseek-ai/dsh-client-ui-primitives') throw new Error('not injected in smoke')
+  throw new Error('unexpected require ' + name)
+})
 lateModule.apply(lateCtx)
 let lateTree = null
 for (let tick = 0; tick < 25; tick += 1) {
   await new Promise((resolve) => setTimeout(resolve, 100))
-  const lateSlot = registrations[registrations.length - 1]
+  const lateSlot = registrations.slice().reverse().find((r) => r.options.name === 'plugins.tab')
   if (!lateSlot) continue
   hookIndex = 0
   pendingEffects = []
