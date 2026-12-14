@@ -337,15 +337,14 @@ tree = renderTree()
 console.log('queue gone after clear:', !textOf(tree).includes('更新队列'))
 must('clearing drops the queue panel', !textOf(tree).includes('更新队列'))
 
-// --- official toggle ---// --- official toggle ---
-const toggle = findAll(tree, (n) => n.type === 'input' && n.props.type === 'checkbox')[0]
-console.log('\ncheckbox present:', !!toggle, toggle && toggle.props.checked)
-toggle.props.onChange({ target: { checked: true } })
-tree = renderTree()
-console.log('with builtin includes dsh-base:', textOf(tree).includes('ds-base') || textOf(tree).includes('dsh-base'))
-console.log('tail:', textOf(tree).replace(/\s+/g, ' ').slice(-160))
-toggle.props.onChange({ target: { checked: false } })
-tree = renderTree()
+// --- official plugins are excluded entirely (no toggle) ---
+console.log('\nbuiltin dsh-base hidden:', !textOf(tree).includes('dsh-base'))
+must('no 显示内置 toggle is rendered', findAll(tree, (n) => n.type === 'input' && n.props.type === 'checkbox').length === 0)
+must('built-in plugins are not listed', !textOf(tree).includes('dsh-base'))
+must('check results are persisted to localStorage', !!storage.get('dsh-update-check:results'))
+const savedResults = JSON.parse(storage.get('dsh-update-check:results') || '{}')
+must('persisted results carry the meme check', !!(savedResults.rows && savedResults.rows['dsh-meme'] && savedResults.rows['dsh-meme'].check))
+must('persisted results omit built-in plugins', !(savedResults.rows && savedResults.rows['@deepseek-ai/dsh-base']))
 
 // --- page size switch ---
 const sizeSelect = findAll(tree, (n) => n.type === 'select' && n.props.title === '每页条数')[0]
@@ -394,6 +393,9 @@ for (let tick = 0; tick < 25; tick += 1) {
 const lateText = textOf(lateTree || { type: 'div', props: {}, children: [] })
 must('late manager does not latch an error', !lateText.includes('插件管理器尚未加载'))
 must('late manager still lists rows', lateText.includes('dsh-meme'))
+// The late (fresh-start) instance restores the persisted sweep instead of
+// starting from a blank "未检查" state.
+must('reopened panel restores the cached check result', lateText.includes('上次检查') || lateText.includes('落后') || lateText.includes('已是最新'))
 
 if (failures.length > 0) {
   console.error('\nFAILED (' + failures.length + '):')

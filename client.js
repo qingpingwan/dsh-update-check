@@ -47,6 +47,7 @@ window.__ModuleLoader__.load((() => {
       const API = '/dsh-update-check-api'
       const PREF_KEY = 'dsh-update-check:prefs'
       const CHECK_KEY = 'dsh-update-check:last-check'
+      const RESULTS_KEY = 'dsh-update-check:results'
       const SIDEBAR_LABEL = '插件和更新'
       const AUTO_CHECK_AFTER = 6 * 60 * 60 * 1000
       const STEP_PERCENT = { checking: 12, removing: 38, installing: 72, restoring: 88, applied: 100, failed: 100 }
@@ -143,12 +144,9 @@ window.__ModuleLoader__.load((() => {
           const raw = localStorage.getItem(PREF_KEY)
           const parsed = raw ? JSON.parse(raw) : null
           const pageSize = parsed && parsed.pageSize
-          return {
-            pageSize: pageSize === 10 || pageSize === 50 ? pageSize : 20,
-            showOfficial: !!(parsed && parsed.showOfficial),
-          }
+          return { pageSize: pageSize === 10 || pageSize === 50 ? pageSize : 20 }
         } catch (error) {
-          return { pageSize: 20, showOfficial: false }
+          return { pageSize: 20 }
         }
       }
 
@@ -428,12 +426,35 @@ window.__ModuleLoader__.load((() => {
         return null
       }
 
+      /** Client-side fetch with a hard timeout so a hung registry can never
+       * wedge the panel (or, at bootstrap, the whole app). */
+      async function fetchJson(url, timeoutMs) {
+        const ms = timeoutMs || 12000
+        let timer = null
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+        const timeout = new Promise((resolve) => {
+          timer = setTimeout(() => resolve({ ok: false, timeout: true, json: async () => ({}) }), ms)
+        })
+        const request = (async () => {
+          try {
+            if (controller) return await fetch(url, { headers: { accept: 'application/json' }, signal: controller.signal })
+            return await fetch(url, { headers: { accept: 'application/json' } })
+          } catch (error) {
+            return { ok: false, json: async () => ({}) }
+          }
+        })()
+        const response = await Promise.race([request, timeout])
+        if (timer) clearTimeout(timer)
+        if (response && response.timeout && controller) { try { controller.abort() } catch (e) { /* ignore */ } }
+        return response
+      }
+
       async function fetchInventory(names) {
         const empty = { installedAt: {}, info: {}, dshVersion: '' }
         if (!names.length) return empty
         try {
           const url = absAppPath(API) + '?names=' + encodeURIComponent(names.join(','))
-          const response = await fetch(url, { headers: { accept: 'application/json' } })
+          const response = await fetchJson(url, 12000)
           if (!response.ok) return empty
           const body = await response.json()
           if (!body || typeof body !== 'object') return empty
@@ -450,7 +471,7 @@ window.__ModuleLoader__.load((() => {
         try {
           const versions = check.versions.map((entry) => entry.version).join(',')
           const url = absAppPath(API) + '?action=pkg-ranges&name=' + encodeURIComponent(row.name) + '&versions=' + encodeURIComponent(versions)
-          const response = await fetch(url, { headers: { accept: 'application/json' } })
+          const response = await fetchJson(url, 15000)
           if (!response.ok) return
           const body = await response.json()
           if (body && typeof body === 'object' && body.versions && typeof body.versions === 'object') {
@@ -473,7 +494,7 @@ window.__ModuleLoader__.load((() => {
             }
             let url = absAppPath(API) + '?action=safe-dsh'
             if (targets.length) url += '&targets=' + encodeURIComponent(targets.join(','))
-            const response = await fetch(url, { headers: { accept: 'application/json' } })
+            const response = await fetchJson(url, 15000)
             if (!response.ok) return
             const body = await response.json()
             if (body && typeof body === 'object' && !body.error) {
@@ -494,8 +515,10 @@ window.__ModuleLoader__.load((() => {
         const pm = manager()
         if (!pm) throw new Error('插件管理器尚未加载')
         const bundles = unwrap(await pm.listBundles())
-        const visible = (bundles || []).filter((bundle) => bundle && bundle.installed !== false && bundle.availability !== 'missing')
-        const inventory = await fetchInventory(visible.filter((bundle) => !bundle.official).map((bundle) => String(bundle.name)))
+        // Third-party plugins only: built-in (official) bundles ship with DSH
+        // and cannot be upgraded independently, so they are excluded entirely.
+        const visible = (bundles || []).filter((bundle) => bundle && bundle.installed !== false && bundle.availability !== 'missing' && bundle.official !== true)
+        const inventory = await fetchInventory(visible.map((bundle) => String(bundle.name)))
         const previous = new Map(store.rows.map((row) => [row.name, row]))
         store.rows = visible.map((bundle) => {
           const name = String(bundle.name)
@@ -515,6 +538,49 @@ window.__ModuleLoader__.load((() => {
 
       function rememberCheck() {
         try { localStorage.setItem(CHECK_KEY, String(store.checkedAt)) } catch (error) { /* ignore */ }
+        saveResults()
+      }
+
+      /**
+       * Persist the last sweep so reopening the panel needs no fresh check.
+       * Keyed by plugin name; a row is only reused when the installed version
+       * is unchanged. Failures (quota, disabled storage) are non-fatal.
+       */
+      function saveResults() {
+        try {
+          const data = { checkedAt: store.checkedAt, rows: {} }
+          for (const row of store.rows) {
+            if (row.official) continue
+            data.rows[row.name] = {
+              version: row.version,
+              check: row.check || null,
+              ranges: row.ranges || null,
+            }
+          }
+          localStorage.setItem(RESULTS_KEY, JSON.stringify(data))
+        } catch (error) { /* ignore */ }
+      }
+
+      function restoreResults() {
+        try {
+          const raw = localStorage.getItem(RESULTS_KEY)
+          if (!raw) return null
+          const parsed = JSON.parse(raw)
+          if (!parsed || typeof parsed !== 'object' || !parsed.rows) return null
+          return parsed
+        } catch (error) { return null }
+      }
+
+      /** Apply a restored sweep onto freshly loaded rows (version must match). */
+      function applyResults() {
+        const saved = restoreResults()
+        if (!saved) return
+        for (const row of store.rows) {
+          const entry = saved.rows[row.name]
+          if (!entry || entry.version !== row.version) continue
+          if (entry.check) row.check = entry.check
+          if (entry.ranges) row.ranges = entry.ranges
+        }
       }
 
       /**
@@ -584,6 +650,8 @@ window.__ModuleLoader__.load((() => {
           await Promise.all(queue.map((row) => fetchRanges(row)))
           await refreshSafe()
         } catch (error) { /* compatibility stays unknown */ }
+        // Ranges arrive after the sweep; persist again so they are restored too.
+        saveResults()
       }
 
       function interpretVersions(answer, installed) {
@@ -645,10 +713,17 @@ window.__ModuleLoader__.load((() => {
         booted = true
         store.phase = 'loading'
         emit()
+        // Restore the previous sweep first so the panel is usable instantly,
+        // even when the registry or the manager is slow or unreachable.
+        const restored = restoreResults()
         try {
           await loadBundles()
           store.phase = 'ready'
           store.error = ''
+          if (restored) {
+            applyResults()
+            store.checkedAt = restored.checkedAt || 0
+          }
           emit()
           // Requirement 3: fetch the safe DSH ceiling immediately after the
           // inventory lands, not only after a full update sweep. Without this
@@ -668,8 +743,8 @@ window.__ModuleLoader__.load((() => {
           emit()
           return
         }
-        const last = Number((() => { try { return localStorage.getItem(CHECK_KEY) || '0' } catch (error) { return '0' } })())
-        if (Date.now() - last > AUTO_CHECK_AFTER) {
+        // Auto re-check only when we have no usable saved result, or it is stale.
+        if (!restored || !restored.checkedAt || Date.now() - restored.checkedAt > AUTO_CHECK_AFTER) {
           await sleep(1200)
           await checkAll()
         }
@@ -872,7 +947,6 @@ window.__ModuleLoader__.load((() => {
         const [query, setQuery] = React.useState('')
         const [page, setPage] = React.useState(0)
         const [pageSize, setPageSize] = React.useState(() => readPrefs().pageSize)
-        const [showOfficial, setShowOfficial] = React.useState(() => readPrefs().showOfficial)
         const [selection, setSelection] = React.useState({})
         const [queueExpanded, setQueueExpanded] = React.useState(false)
         const [, tick] = React.useState(0)
@@ -884,11 +958,10 @@ window.__ModuleLoader__.load((() => {
           return () => clearInterval(timer)
         }, [running])
 
-        React.useEffect(() => { setPage(0) }, [query, pageSize, showOfficial])
+        React.useEffect(() => { setPage(0) }, [query, pageSize])
 
         const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
         const view = store.rows.filter((row) => {
-          if (!showOfficial && row.official) return false
           if (!tokens.length) return true
           const haystack = (row.title + ' ' + row.name + ' ' + row.description).toLowerCase()
           return tokens.every((token) => haystack.indexOf(token) !== -1)
@@ -947,17 +1020,6 @@ window.__ModuleLoader__.load((() => {
             h('option', { value: '10' }, '每页 10'),
             h('option', { value: '20' }, '每页 20'),
             h('option', { value: '50' }, '每页 50')),
-            h('label', { className: 'dpu-check', title: '内置插件随 DSH 发行,不能单独升级' },
-              h('input', {
-                type: 'checkbox',
-                checked: showOfficial,
-                onChange: (event) => {
-                  const next = event.target.checked
-                  setShowOfficial(next)
-                  writePrefs({ showOfficial: next })
-                },
-              }),
-              h('span', null, '显示内置')),
             batch.length > 0 ? h('button', {
               className: 'dpu-btn dpu-btn-primary',
               disabled: batchIdle === 0,
