@@ -38,7 +38,6 @@ const rangeMap = {
   'dsh-synapse': { '0.99.0': { dshRanges: ['>=0.2.2-0 <0.4.0'], compatibleWithCurrent: true } },
   'dsh-plugin-guide': { '0.5.11': { dshRanges: ['>=0.2.2-0 <0.4.0'], compatibleWithCurrent: true } },
 }
-const safeCalls = []
 globalThis.fetch = async (url) => {
   const text = String(url)
   fetchCalls.push(text)
@@ -47,14 +46,8 @@ globalThis.fetch = async (url) => {
   if (action === 'pkg-ranges') {
     return { ok: true, json: async () => ({ name: query.get('name'), dshVersion: '0.2.2-rc.5', versions: rangeMap[query.get('name')] || {} }) }
   }
-  if (action === 'safe-dsh') {
-    const targets = (query.get('targets') || '').split(',').filter(Boolean)
-    safeCalls.push(targets)
-    return { ok: true, json: async () => ({
-      dshVersion: '0.2.2-rc.5', releaseCount: 9,
-      safeNow: '0.3.2-rc.1', blockersNow: ['dsh-meme@0.1.78'],
-      safeAfter: '0.3.2', blockersAfter: ['dsh-meme@0.1.78'],
-    }) }
+  if (action === 'dsh-version') {
+    return { ok: true, json: async () => ({ dshVersion: '0.2.2-rc.5' }) }
   }
   return { ok: true, json: async () => ({
     dshVersion: '0.2.2-rc.5',
@@ -244,12 +237,12 @@ console.log('version selects:', selects.length, selects[0] ? selects[0].children
 must('offers a version picker for outdated rows', selects.length >= 1, selects.length)
 must('lists newer versions first', selects[0] && selects[0].children.map((o) => o.props.value)[0] === '0.1.80')
 
-// --- requirements 1-4: ranges, safe ceiling, compatible default ---
+// --- installed ranges, current DSH version and compatible defaults ---
 console.log('\n--- compatibility features ---')
 must('header shows current DSH version', flat.includes('DSH 0.2.2-rc.5'))
 must('row shows installed DSH upper-bound summary', flat.includes('最高支持 DSH 0.3.2') || flat.includes('支持 DSH') , flat.slice(0, 200))
-must('safe ceiling banner renders an rc release', flat.includes('可安全升级到') && flat.includes('0.3.2-rc.1'))
-must('banner names the blocking plugin', flat.includes('dsh-meme@0.1.78'))
+must('safe DSH ceiling feature is removed', !flat.includes('可安全升级到') && !flat.includes('安全升级上限') && !flat.includes('没有找到所有第三方插件'))
+must('current DSH version remains visible', flat.includes('当前 DSH') && flat.includes('0.2.2-rc.5'))
 const memeSelect = selects.find((s) => s.children.some((o) => o.props.value === '0.1.79'))
 must('default selection is the compatible version, not the newest', memeSelect && memeSelect.props.value === '0.1.79', memeSelect && memeSelect.props.value)
 must('option marks compatible candidate', memeSelect && textOf(memeSelect.children.find((o) => o.props.value === '0.1.79')).includes('兼容当前 DSH'))
@@ -260,9 +253,8 @@ must('option shows concrete DSH range', memeSelect && /DSH/.test(textOf(memeSele
 // Requirement 1: a 详情 toggle exists per row.
 const detailBtns = findAll(tree, (n) => n.type === 'button' && /详情|收起详情/.test(textOf(n)))
 must('row exposes a 详情 toggle', detailBtns.length > 0, detailBtns.length)
-// The bootstrap refreshSafe runs before any update check, so its first call has
-// no targets; the default-target call happens after the auto check completes.
-must('safe-dsh called with default targets', safeCalls.some((c) => c.includes('dsh-meme@0.1.79')), JSON.stringify(safeCalls))
+must('current DSH version uses the lightweight local endpoint', fetchCalls.some((url) => url.includes('action=dsh-version')))
+must('no safe DSH endpoint is requested', !fetchCalls.some((url) => url.includes('action=safe-dsh')))
 
 // --- requirement 6: sidebar entry relabelled ---
 const sidebarReg = registrations.find((r) => r.options.name === 'sidebar.panellist' && r.options.id === 'plugins')

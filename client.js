@@ -51,7 +51,7 @@ window.__ModuleLoader__.load((() => {
       const SIDEBAR_LABEL = '插件和更新'
       const AUTO_CHECK_AFTER = 6 * 60 * 60 * 1000
       const STEP_PERCENT = { checking: 12, removing: 38, installing: 72, restoring: 88, applied: 100, failed: 100 }
-      const STEP_LABEL = { checking: '正在校验目标版本', removing: '正在移除当前版本', installing: '正在安装新版本', restoring: '目标版本不可用,正在回滚', applied: '更新完成', failed: '更新失败' }
+      const STEP_LABEL = { checking: '正在校验目标版本', removing: '正在切换插件版本', installing: '正在安装新版本', restoring: '目标版本不可用,正在恢复旧版本', applied: '更新完成', failed: '更新失败' }
 
       const CSS = `
 .dpu-root { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 8px; font-size: 13px; color: var(--dsw-alias-label-primary); }
@@ -75,10 +75,8 @@ window.__ModuleLoader__.load((() => {
 .dpu-notice { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; font-size: 12px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
 .dpu-notice-error { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
 .dpu-notice-text { flex: 1; min-width: 0; word-break: break-word; }
-.dpu-safe { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; font-size: 12px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
+.dpu-safe { padding: 8px 10px; font-size: 12px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); }
 .dpu-safe-main { color: var(--dsw-alias-label-primary); }
-.dpu-safe-main b { font-weight: 600; color: var(--dsw-alias-state-success-primary); }
-.dpu-safe-limit { word-break: break-word; }
 .dpu-tag-incompat { color: var(--dsw-alias-state-warn-primary); border-color: var(--dsw-alias-state-warn-primary); }
 .dpu-empty { padding: 28px 12px; text-align: center; font-size: 12px; color: var(--dsw-alias-label-secondary); border: 1px dashed var(--dsw-alias-border-l1); border-radius: 10px; }
 .dpu-list { display: flex; flex-direction: column; gap: 8px; }
@@ -290,7 +288,6 @@ window.__ModuleLoader__.load((() => {
         checkedAt: 0,
         notice: '',
         dshVersion: '',
-        safe: null,
         /** Requirement 1: which rows have their compatibility detail expanded. */
         detailRows: {},
         /**
@@ -482,46 +479,6 @@ window.__ModuleLoader__.load((() => {
         } catch (error) { /* ranges stay unknown; defaults fall back to newest */ }
       }
 
-      /** Requirement 3: safe DSH ceiling now, and after the default-selected updates. */
-      async function refreshSafe() {
-        if (store.safePending) return store.safePending
-        store.safePending = (async () => {
-          try {
-            const targets = []
-            for (const row of store.rows) {
-              const version = defaultVersion(row)
-              if (version) targets.push(row.name + '@' + version)
-            }
-            let url = absAppPath(API) + '?action=safe-dsh'
-            if (targets.length) url += '&targets=' + encodeURIComponent(targets.join(','))
-            const response = await fetchJson(url, 15000)
-            if (!response.ok) {
-              store.safeError = response.status ? `版本服务返回 HTTP ${response.status}` : '版本服务连接超时或不可达'
-              emit()
-              return
-            }
-            const body = await response.json()
-            if (!body || typeof body !== 'object' || body.error) {
-              store.safeError = body && body.error ? String(body.error) : '版本服务返回了无效数据'
-              emit()
-              return
-            }
-            store.safe = body
-            store.safeError = ''
-            if (body.dshVersion) store.dshVersion = body.dshVersion
-            emit()
-          } catch (error) {
-            store.safeError = error instanceof Error ? error.message : String(error)
-            emit()
-          }
-        })()
-        try {
-          await store.safePending
-        } finally {
-          store.safePending = null
-        }
-      }
-
       async function loadBundles() {
         const pm = manager()
         if (!pm) throw new Error('插件管理器尚未加载')
@@ -655,11 +612,9 @@ window.__ModuleLoader__.load((() => {
         store.checkedAt = Date.now()
         rememberCheck()
         emit()
-        // Requirements 1-3: candidate DSH ranges and the safe DSH ceiling ride
-        // on the completed sweep; neither may break the sweep itself.
+        // Candidate DSH ranges ride on the completed sweep without breaking it.
         try {
           await Promise.all(queue.map((row) => fetchRanges(row)))
-          await refreshSafe()
         } catch (error) { /* compatibility stays unknown */ }
         // Ranges arrive after the sweep; persist again so they are restored too.
         saveResults()
@@ -736,10 +691,12 @@ window.__ModuleLoader__.load((() => {
             store.checkedAt = restored.checkedAt || 0
           }
           emit()
-          // Requirement 3: fetch the safe DSH ceiling immediately after the
-          // inventory lands, not only after a full update sweep. Without this
-          // the banner never appears until 检查更新 is pressed.
-          refreshSafe().catch(() => {})
+          // Fetch the running DSH version from the local inventory endpoint.
+          fetchJson(absAppPath(API) + '?action=dsh-version', 12000).then(async (response) => {
+            if (!response.ok) return
+            const body = await response.json()
+            if (body && body.dshVersion) { store.dshVersion = body.dshVersion; emit() }
+          }).catch(() => {})
         } catch (error) {
           booted = false
           if (!manager()) {
@@ -1044,44 +1001,9 @@ window.__ModuleLoader__.load((() => {
             }, store.checking ? progressText : '检查更新')))
 
         const notices = []
-        // Requirement 3: the safe DSH ceiling is always visible — show the
-        // current version and a loading state even before the computation
-        // returns, so the feature is discoverable without pressing 检查更新.
-        if (store.safePending) {
-          notices.push(h('div', { className: 'dpu-safe', key: 'safe-loading' },
-            h('div', { className: 'dpu-safe-main' },
-              '当前 DSH ', h('b', null, store.dshVersion || '—'), ' · 正在计算可安全升级的最新版本…')))
-        } else if (store.safe) {
-          const safe = store.safe
-          if (safe.safeNow || safe.safeAfter) {
-          const lines = []
-          lines.push(h('div', { className: 'dpu-safe-main', key: 'main' },
-            '当前 DSH ', h('b', { key: 'cur' }, safe.dshVersion || store.dshVersion || '—'),
-            ' · 可安全升级到 ', h('b', { key: 'now' }, safe.safeNow || '—'),
-            safe.safeAfter && safe.safeAfter !== safe.safeNow
-              ? [' · 按默认目标更新后可到 ', h('b', { key: 'after' }, safe.safeAfter)]
-              : null))
-          const blockers = (safe.blockersAfter && safe.blockersAfter.length ? safe.blockersAfter : safe.blockersNow) || []
-          if (blockers.length) {
-            lines.push(h('div', { className: 'dpu-safe-limit', key: 'limit' },
-              '更高版本被这些插件的范围限制挡住:' + blockers.join('、')))
-          }
-          if (safe.targetFailures && safe.targetFailures.length) {
-            lines.push(h('div', { className: 'dpu-safe-limit', key: 'fail' },
-              '这些更新目标的范围未能读取,按当前版本计算:' + safe.targetFailures.join('、')))
-          }
-          notices.push(h('div', { className: 'dpu-safe', key: 'safe' }, lines))
-          } else {
-            notices.push(h('div', { className: 'dpu-safe', key: 'safe-none' },
-              h('div', { className: 'dpu-safe-main' },
-                '当前 DSH ', h('b', null, safe.dshVersion || store.dshVersion || '—'),
-                ' · 没有找到所有第三方插件共同支持的更高 DSH 版本')))
-          }
-        } else if (store.dshVersion && store.phase === 'ready') {
-          notices.push(h('div', { className: 'dpu-safe', key: 'safe-idle' },
-            h('div', { className: 'dpu-safe-main' },
-              '当前 DSH ', h('b', null, store.dshVersion), ' · ',
-              store.safeError ? '获取失败：' + store.safeError : '请点击“检查更新”计算安全升级上限')))
+        if (store.dshVersion) {
+          notices.push(h('div', { className: 'dpu-safe', key: 'dsh-version' },
+            h('div', { className: 'dpu-safe-main' }, '当前 DSH ', h('b', null, store.dshVersion))))
         }
         if (store.error) notices.push(h('div', { className: 'dpu-notice dpu-notice-error', key: 'error' },
           h('div', { className: 'dpu-notice-text' }, '无法读取插件列表:' + store.error),

@@ -1,4 +1,4 @@
-// Unit tests for the semver range engine and safe-DSH ceiling in index.js.
+// Unit tests for the semver range engine and DSH upper-bound labels.
 // Extracts the pure functions from the ES module source (no runtime deps needed).
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -26,10 +26,10 @@ function extractFunction(name) {
   throw new Error(`unbalanced braces in ${name}`)
 }
 
-const names = ['parseSemver', 'compareSemver', 'parsePartial', 'fullVersion', 'expandComparator', 'testComparator', 'parseRangeSegment', 'satisfiesRange', 'safeCeiling', 'maxSupportedDsh']
+const names = ['parseSemver', 'compareSemver', 'parsePartial', 'fullVersion', 'expandComparator', 'testComparator', 'parseRangeSegment', 'satisfiesRange', 'maxSupportedDsh']
 const code = names.map(extractFunction).join('\n')
-const factory = new Function(`${code}\nreturn { satisfiesRange, safeCeiling, parseSemver, maxSupportedDsh }`)
-const { satisfiesRange, safeCeiling, maxSupportedDsh } = factory()
+const factory = new Function(`${code}\nreturn { satisfiesRange, parseSemver, maxSupportedDsh }`)
+const { satisfiesRange, maxSupportedDsh } = factory()
 
 let passed = 0
 function check(version, range, expected) {
@@ -110,7 +110,7 @@ check('1.2.9', '1.2.x', true)
 // unparseable range => null
 check('1.2.3', 'not-a-range', null)
 
-// safeCeiling
+// Published releases used by the per-plugin DSH upper-bound summary.
 const releases = [
   { version: '0.4.0', prerelease: false },
   { version: '0.4.0-rc.1', prerelease: true },
@@ -118,30 +118,6 @@ const releases = [
   { version: '0.3.0', prerelease: false },
   { version: '0.2.5', prerelease: false },
 ]
-let r = safeCeiling(releases, [{ name: 'a', dshRanges: [] }])
-assert.equal(r.safeLatest, '0.4.0'); passed += 1
-r = safeCeiling(releases, [{ name: 'a', dshRanges: ['>=0.2.2-0 <0.3.0'] }])
-assert.equal(r.safeLatest, '0.2.5')
-assert.deepEqual(r.blockers, ['a']); passed += 1
-r = safeCeiling(releases, [
-  { name: 'a', dshRanges: ['<0.4.0'] },
-  { name: 'b', dshRanges: ['<0.3.2'] },
-])
-assert.equal(r.safeLatest, '0.3.0')
-assert.deepEqual(r.blockers, ['a', 'b']); passed += 1
-// prerelease releases count like every other published version
-r = safeCeiling([{ version: '0.5.0-rc.1', prerelease: true }, { version: '0.4.0', prerelease: false }], [{ name: 'a', dshRanges: [] }])
-assert.equal(r.safeLatest, '0.5.0-rc.1'); passed += 1
-r = safeCeiling([{ version: '0.2.2-rc.6', prerelease: true }, { version: '0.2.2-rc.5', prerelease: true }], [{ name: 'a', dshRanges: [] }])
-assert.equal(r.safeLatest, '0.2.2-rc.6'); passed += 1
-// A bounded range still decides which rc is the highest compatible version.
-r = safeCeiling([{ version: '0.3.0-rc.1', prerelease: true }, { version: '0.2.2-rc.6', prerelease: true }], [{ name: 'a', dshRanges: ['>=0.2.2-0 <0.3.0'] }])
-assert.equal(r.safeLatest, '0.3.0-rc.1'); passed += 1
-// unparseable range blocks (treated as not satisfied)
-r = safeCeiling(releases, [{ name: 'a', dshRanges: ['garbage'] }])
-assert.equal(r.safeLatest, '')
-assert.deepEqual(r.blockers, ['a']); passed += 1
-
 // maxSupportedDsh: requirement 1's inline upper-bound summary
 // unrestricted range list -> null (no upper bound)
 assert.equal(maxSupportedDsh(releases, []), null); passed += 1

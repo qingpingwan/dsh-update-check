@@ -635,82 +635,6 @@ async function fetchPackageRanges(profileDir, pkgName, wantedVersions, preferred
 }
 
 /**
- * Highest published DSH release every listed plugin range accepts.
- * `ranges` entries: {name, dshRanges}. Empty range list = unrestricted.
- * Versions are ordered newest-first; rc and other prerelease versions count.
- */
-function safeCeiling(releases, ranges) {
-  let safeLatest = ''
-  const blockers = []
-  for (const release of releases) {
-    const blocking = []
-    for (const entry of ranges) {
-      if (!entry.dshRanges || entry.dshRanges.length === 0) continue
-      const ok = entry.dshRanges.every((range) => satisfiesRange(release.version, range) === true)
-      if (!ok) blocking.push(entry.name)
-    }
-    if (blocking.length === 0) {
-      safeLatest = release.version
-      break
-    }
-    if (blockers.length === 0) blockers.push(...blocking)
-  }
-  return { safeLatest, blockers }
-}
-
-/**
- * Compute the safe DSH upgrade ceiling for the current install, and optionally
- * for a planned update (`targets` = `name@version` pairs replacing current versions).
- */
-async function computeSafeDsh(profileDir, preferredRegistry, force, rawTargets) {
-  const collected = collect(profileDir, undefined)
-  const releases = await fetchDshReleases(profileDir, preferredRegistry, force)
-  const currentRanges = []
-  for (const [name, info] of Object.entries(collected.info)) {
-    currentRanges.push({ name, dshRanges: info.dshRanges || [] })
-  }
-  const now = safeCeiling(releases.versions, currentRanges)
-  const result = {
-    dshVersion: releases.dshVersion,
-    registry: releases.registry,
-    releaseCount: releases.versions.length,
-    safeNow: now.safeLatest,
-    blockersNow: now.blockers,
-  }
-  const targets = []
-  for (const raw of rawTargets) {
-    const at = raw.lastIndexOf('@')
-    if (at <= 0) continue
-    const name = raw.slice(0, at)
-    const version = raw.slice(at + 1)
-    if (!SAFE_NAME.test(name) || !parseSemver(version)) continue
-    targets.push({ name, version })
-  }
-  if (targets.length > 0) {
-    const afterRanges = currentRanges.map((entry) => ({ ...entry }))
-    const failures = []
-    for (const target of targets) {
-      try {
-        const ranges = await fetchPackageRanges(profileDir, target.name, [target.version], preferredRegistry, force)
-        const info = ranges.versions[target.version]
-        const entry = afterRanges.find((candidate) => candidate.name === target.name)
-        if (entry && info) entry.dshRanges = info.dshRanges || []
-        else if (info) afterRanges.push({ name: target.name, dshRanges: info.dshRanges || [] })
-        else failures.push(`${target.name}@${target.version}`)
-      } catch (error) {
-        failures.push(`${target.name}@${target.version}`)
-      }
-    }
-    const after = safeCeiling(releases.versions, afterRanges)
-    result.safeAfter = after.safeLatest
-    result.blockersAfter = after.blockers
-    result.targets = targets.map((target) => `${target.name}@${target.version}`)
-    if (failures.length > 0) result.targetFailures = failures
-  }
-  return result
-}
-
-/**
  * Host admission fence for the local route. Delegates to the runtime's own
  * `connection.requestRejection()` so the route inherits the browser auth the
  * app already enforces; when that service is missing or throws, the request is
@@ -776,19 +700,8 @@ export function apply(ctx) {
         return
       }
 
-      if (action === 'safe-dsh') {
-        if (profileDir === undefined) {
-          respond(res, 503, { error: 'profile-not-found' })
-          return
-        }
-        const rawTargets = (url.searchParams.get('targets') || '')
-          .split(',').map((entry) => entry.trim()).filter(Boolean)
-        try {
-          const result = await computeSafeDsh(profileDir, preferredRegistry, force, rawTargets)
-          respond(res, 200, result)
-        } catch (error) {
-          respond(res, 502, { error: error instanceof Error ? error.message : String(error) })
-        }
+      if (action === 'dsh-version') {
+        respond(res, 200, { dshVersion: detectDshVersion(profileDir) })
         return
       }
 

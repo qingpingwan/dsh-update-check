@@ -42,6 +42,8 @@ const route = registrations[0]
 assert.equal(route.kind, 'exact')
 assert.equal(route.path, '/dsh-update-check-api')
 
+process.env.DSH_VERSION = '0.2.2-rc.5'
+
 function call(request) {
   return new Promise((resolve) => {
     const res = {
@@ -64,11 +66,20 @@ assert.ok(!('%2e%2e' in result.body.info), 'drops unsafe package names')
 assert.equal(result.body.info['dsh-meme'].dshRange, '>=0.2.2-0 <0.3.0', 'exposes engines.dsh range')
 assert.deepEqual(result.body.info['dsh-meme'].dshRanges, ['>=0.2.2-0 <0.3.0'])
 
-// Full ceiling sweeps include declared third-party dependencies only.
+// Inventory listing includes declared third-party dependencies only.
 result = await call({ url: route.path })
 assert.equal(result.status, 200)
 assert.ok(result.body.info['dsh-meme'], 'includes a declared third-party plugin')
 assert.ok(!result.body.info['@scope/pkg'], 'excludes undeclared installation packages')
+
+// Current DSH version needs only the local package; the old safe ceiling is gone.
+result = await call({ url: route.path + '?action=dsh-version' })
+assert.equal(result.status, 200)
+assert.equal(result.body.dshVersion, '0.2.2-rc.5')
+result = await call({ url: route.path + '?action=safe-dsh' })
+assert.equal(result.status, 200, 'legacy action falls back to inventory, without safe ceiling fields')
+assert.equal('safeNow' in result.body, false)
+assert.equal('safeAfter' in result.body, false)
 
 // refused by the host fence
 result = await call({ url: route.path, __refusal: 401 })
