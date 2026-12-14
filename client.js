@@ -117,6 +117,17 @@ window.__ModuleLoader__.load((() => {
 .dpu-task-version { font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dsw-alias-label-secondary); }
 .dpu-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding-top: 4px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .dpu-pager { display: flex; gap: 6px; align-items: center; }
+.dpu-range { color: var(--dsw-alias-label-secondary); }
+.dpu-range b { color: var(--dsw-alias-brand-primary); font-weight: 600; }
+.dpu-detail-btn { padding: 0 6px; font-size: 11px; line-height: 16px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l1); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.dpu-detail-btn:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-secondary); }
+.dpu-detail { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; padding: 8px 10px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); }
+.dpu-detail-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; font-size: 11px; }
+.dpu-detail-sub { margin-top: 4px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.dpu-detail-k { min-width: 110px; color: var(--dsw-alias-label-secondary); }
+.dpu-detail-v { min-width: 90px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dsw-alias-label-primary); }
+.dpu-detail-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--dsw-alias-brand-primary); word-break: break-all; }
+.dpu-detail-src { color: var(--dsw-alias-label-secondary); font-size: 10px; }
 `
 
       function createOwnedStyle(css) {
@@ -202,9 +213,30 @@ window.__ModuleLoader__.load((() => {
           enabled: bundle.enabled !== false,
           availability: bundle.availability,
           dshRange: typeof info.dshRange === 'string' ? info.dshRange : '',
+          dshRanges: Array.isArray(info.dshRanges) ? info.dshRanges : [],
+          dshSource: typeof info.dshSource === 'string' ? info.dshSource : '',
+          dshMax: typeof info.dshMax === 'string' ? info.dshMax : (info.dshMax === null ? null : undefined),
           check: null,
           ranges: null,
         }
+      }
+
+      /**
+       * Requirement 1: collapse a possibly long `a || b || c` requirement into
+       * one upper-bound label. Returns the short line shown inline; the raw
+       * range only appears behind the 详情 toggle.
+       *   null  -> 不限版本 (no engines/peer constraint at all)
+       *   'x.y.z' -> 最高支持 x.y.z（含）
+       *   ''    -> 范围存在但不接受任何已发布正式版
+       *   undefined -> 上限未知，退回原始范围（可能很长，由详情承载）
+       */
+      function rangeSummary(range, max) {
+        if (max === null) return { text: '不限 DSH 版本', complex: false }
+        if (typeof max === 'string' && max) return { text: '最高支持 DSH ' + max, complex: true }
+        if (max === '') return { text: '不接受任何已发布正式版 DSH', complex: true }
+        const raw = String(range || '').trim()
+        if (!raw || raw === '*') return { text: '不限 DSH 版本', complex: false }
+        return { text: '支持 DSH ' + raw, complex: raw.length > 24 || raw.indexOf('||') !== -1 }
       }
 
       /**
@@ -261,6 +293,8 @@ window.__ModuleLoader__.load((() => {
         notice: '',
         dshVersion: '',
         safe: null,
+        /** Requirement 1: which rows have their compatibility detail expanded. */
+        detailRows: {},
         /**
          * Updates run one at a time through this queue. Finished tasks keep a
          * terminal state so the panel can report what happened, and the queue
@@ -429,23 +463,31 @@ window.__ModuleLoader__.load((() => {
 
       /** Requirement 3: safe DSH ceiling now, and after the default-selected updates. */
       async function refreshSafe() {
+        if (store.safePending) return store.safePending
+        store.safePending = (async () => {
+          try {
+            const targets = []
+            for (const row of store.rows) {
+              const version = defaultVersion(row)
+              if (version) targets.push(row.name + '@' + version)
+            }
+            let url = absAppPath(API) + '?action=safe-dsh'
+            if (targets.length) url += '&targets=' + encodeURIComponent(targets.join(','))
+            const response = await fetch(url, { headers: { accept: 'application/json' } })
+            if (!response.ok) return
+            const body = await response.json()
+            if (body && typeof body === 'object' && !body.error) {
+              store.safe = body
+              if (body.dshVersion) store.dshVersion = body.dshVersion
+              emit()
+            }
+          } catch (error) { /* banner stays hidden when the endpoint is unreachable */ }
+        })()
         try {
-          const targets = []
-          for (const row of store.rows) {
-            const version = defaultVersion(row)
-            if (version) targets.push(row.name + '@' + version)
-          }
-          let url = absAppPath(API) + '?action=safe-dsh'
-          if (targets.length) url += '&targets=' + encodeURIComponent(targets.join(','))
-          const response = await fetch(url, { headers: { accept: 'application/json' } })
-          if (!response.ok) return
-          const body = await response.json()
-          if (body && typeof body === 'object' && !body.error) {
-            store.safe = body
-            if (body.dshVersion) store.dshVersion = body.dshVersion
-            emit()
-          }
-        } catch (error) { /* banner stays hidden when the endpoint is unreachable */ }
+          await store.safePending
+        } finally {
+          store.safePending = null
+        }
       }
 
       async function loadBundles() {
@@ -608,6 +650,10 @@ window.__ModuleLoader__.load((() => {
           store.phase = 'ready'
           store.error = ''
           emit()
+          // Requirement 3: fetch the safe DSH ceiling immediately after the
+          // inventory lands, not only after a full update sweep. Without this
+          // the banner never appears until 检查更新 is pressed.
+          refreshSafe().catch(() => {})
         } catch (error) {
           booted = false
           if (!manager()) {
@@ -925,11 +971,19 @@ window.__ModuleLoader__.load((() => {
             }, store.checking ? progressText : '检查更新')))
 
         const notices = []
-        if (store.safe && (store.safe.safeNow || store.safe.safeAfter)) {
+        // Requirement 3: the safe DSH ceiling is always visible — show the
+        // current version and a loading state even before the computation
+        // returns, so the feature is discoverable without pressing 检查更新.
+        if (store.safePending) {
+          notices.push(h('div', { className: 'dpu-safe', key: 'safe-loading' },
+            h('div', { className: 'dpu-safe-main' },
+              '当前 DSH ', h('b', null, store.dshVersion || '—'), ' · 正在计算可安全升级的最新版本…')))
+        } else if (store.safe && (store.safe.safeNow || store.safe.safeAfter)) {
           const safe = store.safe
           const lines = []
           lines.push(h('div', { className: 'dpu-safe-main', key: 'main' },
-            'DSH 安全升级上限:现在可安全升级到 ', h('b', null, safe.safeNow || '—'),
+            '当前 DSH ', h('b', { key: 'cur' }, safe.dshVersion || store.dshVersion || '—'),
+            ' · 可安全升级到 ', h('b', { key: 'now' }, safe.safeNow || '—'),
             safe.safeAfter && safe.safeAfter !== safe.safeNow
               ? [' · 按默认目标更新后可到 ', h('b', { key: 'after' }, safe.safeAfter)]
               : null))
@@ -943,6 +997,10 @@ window.__ModuleLoader__.load((() => {
               '这些更新目标的范围未能读取,按当前版本计算:' + safe.targetFailures.join('、')))
           }
           notices.push(h('div', { className: 'dpu-safe', key: 'safe' }, lines))
+        } else if (store.dshVersion && store.phase === 'ready') {
+          notices.push(h('div', { className: 'dpu-safe', key: 'safe-idle' },
+            h('div', { className: 'dpu-safe-main' },
+              '当前 DSH ', h('b', null, store.dshVersion), ' · 安全升级上限暂未算出（registry 不可达时隐藏）')))
         }
         if (store.error) notices.push(h('div', { className: 'dpu-notice dpu-notice-error', key: 'error' },
           h('div', { className: 'dpu-notice-text' }, '无法读取插件列表:' + store.error),
@@ -1024,7 +1082,7 @@ window.__ModuleLoader__.load((() => {
             className: 'dpu-select',
             key: 'version',
             value: chosen,
-            title: '选择要升级到的版本;标注「兼容」的版本支持当前 DSH',
+            title: '选择要升级到的版本;每个版本标注其支持的 DSH 范围与是否兼容当前 DSH',
             onChange: (event) => setSelection(Object.assign({}, selection, { [row.name]: event.target.value })),
           }, versions.map((entry) => {
             const info = ranges[entry.version]
@@ -1035,8 +1093,17 @@ window.__ModuleLoader__.load((() => {
             else if (info && info.compatibleWithCurrent === true) marks.push('兼容当前 DSH')
             else if (info && info.compatibleWithCurrent === false) marks.push('不兼容当前 DSH')
             if (entry.version === recommended) marks.push('推荐')
-            return h('option', { key: entry.version, value: entry.version },
-              entry.version + (marks.length ? ' (' + marks.join(' · ') + ')' : ''))
+            // Requirement 2: show the concrete supported DSH range per candidate,
+            // not only the compatible/incompatible flag.
+            const rangeText = !info ? ''
+              : info.dshMax === null ? 'DSH 不限'
+              : typeof info.dshMax === 'string' && info.dshMax ? 'DSH ≤ ' + info.dshMax
+              : info.dshMax === '' ? '不支持正式版 DSH'
+              : (info.dshRange && info.dshRange !== '*' ? 'DSH ' + info.dshRange : 'DSH 不限')
+            const label = entry.version
+              + (rangeText ? ' [' + rangeText + ']' : '')
+              + (marks.length ? ' (' + marks.join(' · ') + ')' : '')
+            return h('option', { key: entry.version, value: entry.version }, label)
           })))
           actions.push(h('button', {
             className: 'dpu-btn dpu-btn-primary',
@@ -1064,6 +1131,18 @@ window.__ModuleLoader__.load((() => {
           progress = h('div', { className: 'dpu-error' }, check.error)
         }
 
+        const summary = rangeSummary(row.dshRange, row.dshMax)
+        const detailOpen = !!store.detailRows[row.name]
+        const detailButton = h('button', {
+          className: 'dpu-detail-btn',
+          title: detailOpen ? '收起完整 DSH 兼容范围' : '展开完整 DSH 兼容范围',
+          onClick: () => {
+            if (detailOpen) delete store.detailRows[row.name]
+            else store.detailRows[row.name] = true
+            emit()
+          },
+        }, detailOpen ? '收起详情' : '详情')
+
         return h('div', { className: 'dpu-row' + (outdated ? ' dpu-row-outdated' : ''), key: row.name },
           h('div', { className: 'dpu-row-head' },
             h('div', { className: 'dpu-row-title' },
@@ -1077,13 +1156,44 @@ window.__ModuleLoader__.load((() => {
           row.description ? h('div', { className: 'dpu-desc' }, row.description) : null,
           h('div', { className: 'dpu-meta' },
             h('span', null, '当前版本 ', h('b', null, row.version || '—')),
-            row.dshRange ? h('span', null, '支持 DSH ', h('b', null, row.dshRange)) : null,
+            // Requirement 1: one short upper-bound label; the raw range (which
+            // may be a long `a || b || c` expression) lives behind 详情.
+            h('span', { className: 'dpu-range' }, h('b', null, summary.text)),
+            detailButton,
             h('span', null, '安装时间 ', h('b', null, formatTime(row.installedAt))),
             outdated ? h('span', null, '最新版本 ', h('b', null, versions[0].version)) : null,
             outdated && recommended && recommended !== versions[0].version
               ? h('span', null, '推荐版本 ', h('b', null, recommended), '(兼容当前 DSH)') : null,
             outdated && check.omitted ? h('span', null, '另有 ' + check.omitted + ' 个版本未列出') : null),
+          detailOpen ? renderDetail(row, versions, ranges, recommended) : null,
           progress)
+      }
+
+      /** The expanded compatibility detail: raw range, source, per-version table. */
+      function renderDetail(row, versions, ranges, recommended) {
+        const raw = String(row.dshRange || '').trim() || '*'
+        const sourceLabel = { 'engines.dsh': 'engines.dsh', peerDependencies: 'peerDependencies', none: '未声明' }[row.dshSource] || row.dshSource || '未声明'
+        const lines = [
+          h('div', { className: 'dpu-detail-line', key: 'cur' },
+            h('span', { className: 'dpu-detail-k' }, '当前版本完整范围'),
+            h('code', { className: 'dpu-detail-code' }, raw),
+            h('span', { className: 'dpu-detail-src' }, '来自 ' + sourceLabel)),
+        ]
+        if (versions.length) {
+          lines.push(h('div', { className: 'dpu-detail-line dpu-detail-sub', key: 'cand' }, '候选版本范围'))
+          for (const entry of versions) {
+            const info = ranges[entry.version]
+            const rawV = info && info.dshRange ? info.dshRange : '*'
+            const sourceV = info ? ({ 'engines.dsh': 'engines.dsh', peerDependencies: 'peerDependencies', none: '未声明' }[info.dshSource] || '未声明') : '未查询'
+            const compatible = info && info.compatibleWithCurrent === true ? '兼容当前 DSH'
+              : info && info.compatibleWithCurrent === false ? '不兼容当前 DSH' : ''
+            lines.push(h('div', { className: 'dpu-detail-line', key: 'v' + entry.version },
+              h('span', { className: 'dpu-detail-v' }, entry.version + (entry.version === recommended ? ' · 推荐' : '')),
+              h('code', { className: 'dpu-detail-code' }, rawV),
+              h('span', { className: 'dpu-detail-src' }, sourceV + (compatible ? ' · ' + compatible : ''))))
+          }
+        }
+        return h('div', { className: 'dpu-detail' }, lines)
       }
 
       /**

@@ -25,10 +25,10 @@ function extractFunction(name) {
   throw new Error(`unbalanced braces in ${name}`)
 }
 
-const names = ['parseSemver', 'compareSemver', 'parsePartial', 'fullVersion', 'expandComparator', 'testComparator', 'parseRangeSegment', 'satisfiesRange', 'safeCeiling']
+const names = ['parseSemver', 'compareSemver', 'parsePartial', 'fullVersion', 'expandComparator', 'testComparator', 'parseRangeSegment', 'satisfiesRange', 'safeCeiling', 'maxSupportedDsh']
 const code = names.map(extractFunction).join('\n')
-const factory = new Function(`${code}\nreturn { satisfiesRange, safeCeiling, parseSemver }`)
-const { satisfiesRange, safeCeiling } = factory()
+const factory = new Function(`${code}\nreturn { satisfiesRange, safeCeiling, parseSemver, maxSupportedDsh }`)
+const { satisfiesRange, safeCeiling, maxSupportedDsh } = factory()
 
 let passed = 0
 function check(version, range, expected) {
@@ -135,5 +135,23 @@ assert.equal(r.safeLatest, '0.4.0'); passed += 1
 r = safeCeiling(releases, [{ name: 'a', dshRanges: ['garbage'] }])
 assert.equal(r.safeLatest, '')
 assert.deepEqual(r.blockers, ['a']); passed += 1
+
+// maxSupportedDsh: requirement 1's inline upper-bound summary
+// unrestricted range list -> null (no upper bound)
+assert.equal(maxSupportedDsh(releases, []), null); passed += 1
+assert.equal(maxSupportedDsh(releases, null), null); passed += 1
+// union range resolves to the highest release any branch accepts
+assert.equal(maxSupportedDsh(releases, ['>=0.2.2-0 <0.3.0 || >=0.4.0']), '0.4.0'); passed += 1
+// bounded range -> highest release inside it
+assert.equal(maxSupportedDsh(releases, ['<0.3.2']), '0.3.0'); passed += 1
+// multiple ranges must ALL accept (AND across sources)
+assert.equal(maxSupportedDsh(releases, ['<0.4.0', '<0.3.2']), '0.3.0'); passed += 1
+// prerelease releases never count as the upper bound
+assert.equal(maxSupportedDsh([{ version: '0.5.0-rc.1', prerelease: true }, { version: '0.4.0', prerelease: false }], ['>=0.4.0']), '0.4.0'); passed += 1
+assert.equal(maxSupportedDsh([{ version: '0.5.0-rc.1', prerelease: true }], ['*']), ''); passed += 1
+// no release satisfies -> ''
+assert.equal(maxSupportedDsh(releases, ['>=9.0.0']), ''); passed += 1
+// unparseable range -> '' (satisfiesRange returns null, treated as not satisfied)
+assert.equal(maxSupportedDsh(releases, ['garbage']), ''); passed += 1
 
 console.log(`ranges.test.mjs: ${passed} assertions passed`)

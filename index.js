@@ -578,10 +578,31 @@ async function fetchDshReleases(profileDir, preferredRegistry, force) {
   }
 }
 
+/**
+ * Highest DSH release accepted by a range list. Used to summarize a possibly
+ * long `a || b || c` requirement as one "supported up to X" label. Empty range
+ * list means unrestricted (no upper bound). Prerelease DSH builds never count
+ * as the upper bound; a range that only admits prereleases reports ''.
+ */
+function maxSupportedDsh(releases, dshRanges) {
+  if (!dshRanges || dshRanges.length === 0) return null
+  for (const release of releases) {
+    if (release.prerelease) continue
+    const ok = dshRanges.every((range) => satisfiesRange(release.version, range) === true)
+    if (ok) return release.version
+  }
+  return ''
+}
+
 async function fetchPackageRanges(profileDir, pkgName, wantedVersions, preferredRegistry, force) {
   const registries = registryCandidates(profileDir, preferredRegistry)
   const { data, registry } = await fetchPackument(pkgName, registries, force)
   const dshVersion = detectDshVersion(profileDir)
+  let releaseVersions = []
+  try {
+    const releases = await fetchDshReleases(profileDir, preferredRegistry, force)
+    releaseVersions = releases.versions
+  } catch (error) { /* upper-bound summary stays unknown; raw range still shown */ }
   const allVersions = data.versions && typeof data.versions === 'object' ? data.versions : {}
   const targets = wantedVersions && wantedVersions.length ? wantedVersions : Object.keys(allVersions)
   const versions = {}
@@ -597,6 +618,7 @@ async function fetchPackageRanges(profileDir, pkgName, wantedVersions, preferred
       dshRange: req.dshRange,
       dshRanges: req.dshRanges,
       dshSource: req.dshSource,
+      dshMax: maxSupportedDsh(releaseVersions, req.dshRanges),
       compatibleWithCurrent: compatible,
       bundle: !!(dshField && dshField.bundle && typeof dshField.bundle === 'object'),
     }
@@ -791,6 +813,14 @@ export function apply(ctx) {
         ? rawNames.split(',').map((entry) => entry.trim()).filter(Boolean)
         : undefined
       const collected = collect(profileDir, requested)
+      // Requirement 1: summarize each installed range as the highest supported
+      // DSH release. Registry failure only drops the summary, never the list.
+      try {
+        const releases = await fetchDshReleases(profileDir, preferredRegistry, force)
+        for (const meta of Object.values(collected.info)) {
+          meta.dshMax = maxSupportedDsh(releases.versions, meta.dshRanges || [])
+        }
+      } catch (error) { /* dshMax stays undefined */ }
       respond(res, 200, collected)
     },
   }))

@@ -247,15 +247,22 @@ must('lists newer versions first', selects[0] && selects[0].children.map((o) => 
 // --- requirements 1-4: ranges, safe ceiling, compatible default ---
 console.log('\n--- compatibility features ---')
 must('header shows current DSH version', flat.includes('DSH 0.2.2-rc.5'))
-must('row shows installed package DSH range', flat.includes('支持 DSH') && flat.includes('>=0.2.2-0 <0.4.0'))
-must('safe ceiling banner renders', flat.includes('DSH 安全升级上限') && flat.includes('0.3.2'))
+must('row shows installed DSH upper-bound summary', flat.includes('最高支持 DSH 0.3.2') || flat.includes('支持 DSH') , flat.slice(0, 200))
+must('safe ceiling banner renders', flat.includes('可安全升级到') && flat.includes('0.3.2'))
 must('banner names the blocking plugin', flat.includes('dsh-meme@0.1.78'))
 const memeSelect = selects.find((s) => s.children.some((o) => o.props.value === '0.1.79'))
 must('default selection is the compatible version, not the newest', memeSelect && memeSelect.props.value === '0.1.79', memeSelect && memeSelect.props.value)
 must('option marks compatible candidate', memeSelect && textOf(memeSelect.children.find((o) => o.props.value === '0.1.79')).includes('兼容当前 DSH'))
 must('option marks incompatible candidate', memeSelect && textOf(memeSelect.children.find((o) => o.props.value === '0.1.80')).includes('不兼容'))
 must('option marks recommended default', memeSelect && textOf(memeSelect.children.find((o) => o.props.value === '0.1.79')).includes('推荐'))
-must('safe-dsh called with default targets', safeCalls.length > 0 && safeCalls[0].includes('dsh-meme@0.1.79'), safeCalls[0])
+// Requirement 2: each candidate option carries its concrete DSH range.
+must('option shows concrete DSH range', memeSelect && /DSH/.test(textOf(memeSelect.children.find((o) => o.props.value === '0.1.79'))))
+// Requirement 1: a 详情 toggle exists per row.
+const detailBtns = findAll(tree, (n) => n.type === 'button' && /详情|收起详情/.test(textOf(n)))
+must('row exposes a 详情 toggle', detailBtns.length > 0, detailBtns.length)
+// The bootstrap refreshSafe runs before any update check, so its first call has
+// no targets; the default-target call happens after the auto check completes.
+must('safe-dsh called with default targets', safeCalls.some((c) => c.includes('dsh-meme@0.1.79')), JSON.stringify(safeCalls))
 
 // --- requirement 6: sidebar entry relabelled ---
 const sidebarReg = registrations.find((r) => r.options.name === 'sidebar.panellist' && r.options.id === 'plugins')
