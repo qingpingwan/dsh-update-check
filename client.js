@@ -225,14 +225,14 @@ window.__ModuleLoader__.load((() => {
        * range only appears behind the 详情 toggle.
        *   null  -> 不限版本 (no engines/peer constraint at all)
        *   'x.y.z' -> 最高支持 x.y.z（含）
-       *   ''    -> 没有匹配该范围的已发布 DSH 版本
+       *   ''    -> 直接显示原始 engines.dsh 范围
        *   undefined -> 上限未知，退回原始范围（可能很长，由详情承载）
        */
       function rangeSummary(range, max) {
         if (max === null) return { text: '不限 DSH 版本', complex: false }
         if (typeof max === 'string' && max) return { text: '最高支持 DSH ' + max, complex: true }
-        if (max === '') return { text: '没有匹配该范围的已发布 DSH 版本', complex: true }
         const raw = String(range || '').trim()
+        if (max === '') return { text: raw && raw !== '*' ? '支持 DSH ' + raw : '不限 DSH 版本', complex: true }
         if (!raw || raw === '*') return { text: '不限 DSH 版本', complex: false }
         return { text: '支持 DSH ' + raw, complex: raw.length > 24 || raw.indexOf('||') !== -1 }
       }
@@ -1159,7 +1159,7 @@ window.__ModuleLoader__.load((() => {
             const rangeText = !info ? ''
               : info.dshMax === null ? 'DSH 不限'
               : typeof info.dshMax === 'string' && info.dshMax ? 'DSH ≤ ' + info.dshMax
-              : info.dshMax === '' ? '没有匹配的已发布 DSH 版本'
+              : info.dshMax === '' ? (info.dshRange && info.dshRange !== '*' ? 'DSH ' + info.dshRange : 'DSH 不限')
               : (info.dshRange && info.dshRange !== '*' ? 'DSH ' + info.dshRange : 'DSH 不限')
             const label = entry.version
               + (rangeText ? ' [' + rangeText + ']' : '')
