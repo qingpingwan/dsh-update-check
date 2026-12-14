@@ -449,6 +449,11 @@ function packageInfo(profileDir, packageName) {
 }
 
 function collect(profileDir, requested) {
+  // Full sweeps use the profile's declared dependencies, exactly the third-party
+  // set shown by the client. Built-in bundles live in the DSH installation and
+  // must never constrain a third-party upgrade ceiling.
+  const profileManifest = readJsonFile(join(profileDir, 'package.json'))
+  const thirdPartyNames = new Set(Object.keys(profileManifest?.dependencies || {}))
   const names = requested && requested.length
     ? requested.filter((entry) => SAFE_NAME.test(entry))
     : listInstalled(profileDir).flatMap((entry) => {
@@ -463,7 +468,10 @@ function collect(profileDir, requested) {
       })
   const installedAt = {}
   const info = {}
-  for (const packageName of names) {
+  const thirdParty = requested && requested.length
+    ? names
+    : names.filter((name) => thirdPartyNames.has(name))
+  for (const packageName of thirdParty) {
     const at = installedAtOf(profileDir, packageName)
     if (at !== undefined) installedAt[packageName] = at
     const meta = packageInfo(profileDir, packageName)

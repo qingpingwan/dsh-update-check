@@ -9,6 +9,7 @@ const profile = join(root, 'profile')
 mkdirSync(join(profile, 'node_modules', 'dsh-meme'), { recursive: true })
 mkdirSync(join(profile, 'node_modules', '@scope', 'pkg'), { recursive: true })
 writeFileSync(join(profile, 'cordis.patch.yml'), '- insert: []\n')
+writeFileSync(join(profile, 'package.json'), JSON.stringify({ dependencies: { 'dsh-meme': '1.2.3' } }))
 writeFileSync(join(profile, 'node_modules', 'dsh-meme', 'package.json'), JSON.stringify({ version: '1.2.3', description: 'a meme plugin', engines: { dsh: '>=0.2.2-0 <0.3.0' } }))
 writeFileSync(join(profile, 'node_modules', '@scope', 'pkg', 'package.json'), JSON.stringify({ version: '0.1.0' }))
 process.env.DSH_PROFILE_DIR = profile
@@ -62,6 +63,12 @@ assert.equal(result.body.info['@scope/pkg'].version, '0.1.0')
 assert.ok(!('%2e%2e' in result.body.info), 'drops unsafe package names')
 assert.equal(result.body.info['dsh-meme'].dshRange, '>=0.2.2-0 <0.3.0', 'exposes engines.dsh range')
 assert.deepEqual(result.body.info['dsh-meme'].dshRanges, ['>=0.2.2-0 <0.3.0'])
+
+// Full ceiling sweeps include declared third-party dependencies only.
+result = await call({ url: route.path })
+assert.equal(result.status, 200)
+assert.ok(result.body.info['dsh-meme'], 'includes a declared third-party plugin')
+assert.ok(!result.body.info['@scope/pkg'], 'excludes undeclared installation packages')
 
 // refused by the host fence
 result = await call({ url: route.path, __refusal: 401 })

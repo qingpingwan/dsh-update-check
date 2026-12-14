@@ -495,14 +495,25 @@ window.__ModuleLoader__.load((() => {
             let url = absAppPath(API) + '?action=safe-dsh'
             if (targets.length) url += '&targets=' + encodeURIComponent(targets.join(','))
             const response = await fetchJson(url, 15000)
-            if (!response.ok) return
-            const body = await response.json()
-            if (body && typeof body === 'object' && !body.error) {
-              store.safe = body
-              if (body.dshVersion) store.dshVersion = body.dshVersion
+            if (!response.ok) {
+              store.safeError = response.status ? `版本服务返回 HTTP ${response.status}` : '版本服务连接超时或不可达'
               emit()
+              return
             }
-          } catch (error) { /* banner stays hidden when the endpoint is unreachable */ }
+            const body = await response.json()
+            if (!body || typeof body !== 'object' || body.error) {
+              store.safeError = body && body.error ? String(body.error) : '版本服务返回了无效数据'
+              emit()
+              return
+            }
+            store.safe = body
+            store.safeError = ''
+            if (body.dshVersion) store.dshVersion = body.dshVersion
+            emit()
+          } catch (error) {
+            store.safeError = error instanceof Error ? error.message : String(error)
+            emit()
+          }
         })()
         try {
           await store.safePending
@@ -1040,8 +1051,9 @@ window.__ModuleLoader__.load((() => {
           notices.push(h('div', { className: 'dpu-safe', key: 'safe-loading' },
             h('div', { className: 'dpu-safe-main' },
               '当前 DSH ', h('b', null, store.dshVersion || '—'), ' · 正在计算可安全升级的最新版本…')))
-        } else if (store.safe && (store.safe.safeNow || store.safe.safeAfter)) {
+        } else if (store.safe) {
           const safe = store.safe
+          if (safe.safeNow || safe.safeAfter) {
           const lines = []
           lines.push(h('div', { className: 'dpu-safe-main', key: 'main' },
             '当前 DSH ', h('b', { key: 'cur' }, safe.dshVersion || store.dshVersion || '—'),
@@ -1059,10 +1071,17 @@ window.__ModuleLoader__.load((() => {
               '这些更新目标的范围未能读取,按当前版本计算:' + safe.targetFailures.join('、')))
           }
           notices.push(h('div', { className: 'dpu-safe', key: 'safe' }, lines))
+          } else {
+            notices.push(h('div', { className: 'dpu-safe', key: 'safe-none' },
+              h('div', { className: 'dpu-safe-main' },
+                '当前 DSH ', h('b', null, safe.dshVersion || store.dshVersion || '—'),
+                ' · 没有找到所有第三方插件共同支持的更高 DSH 版本')))
+          }
         } else if (store.dshVersion && store.phase === 'ready') {
           notices.push(h('div', { className: 'dpu-safe', key: 'safe-idle' },
             h('div', { className: 'dpu-safe-main' },
-              '当前 DSH ', h('b', null, store.dshVersion), ' · 暂时无法获取版本信息，请点击“检查更新”重试')))
+              '当前 DSH ', h('b', null, store.dshVersion), ' · ',
+              store.safeError ? '获取失败：' + store.safeError : '请点击“检查更新”计算安全升级上限')))
         }
         if (store.error) notices.push(h('div', { className: 'dpu-notice dpu-notice-error', key: 'error' },
           h('div', { className: 'dpu-notice-text' }, '无法读取插件列表:' + store.error),
