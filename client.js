@@ -560,14 +560,30 @@ window.__ModuleLoader__.load((() => {
         const pm = manager()
         if (!pm || store.checking) return
         const force = !!(options && options.force)
+        if (force) {
+          // Reflect the click at once: reloading the bundle list is async, and a
+          // manual refresh should not look dead while that request is in flight.
+          store.checking = true
+          store.error = ''
+          store.checkProgress = { total: 0, done: 0 }
+          emit()
+          try {
+            // A manual refresh should also pick up plugins installed or upgraded
+            // since the panel loaded, not merely re-query the current rows.
+            await loadBundles()
+          } catch (error) { /* keep current rows */ }
+        }
         const queue = store.rows.filter((row) => {
           if (!row.updatable) return false
           if (force) return true
           return !(row.check && row.check.state === 'done' && row.check.installed === row.version)
         })
         if (!queue.length) {
+          store.checking = false
+          store.checkProgress = null
           store.checkedAt = Date.now()
           rememberCheck()
+          if (force) store.notice = '没有可检查版本更新的插件（Git / 本地安装的插件不支持版本检查）'
           emit()
           return
         }
@@ -997,7 +1013,7 @@ window.__ModuleLoader__.load((() => {
             h('button', {
               className: 'dpu-btn',
               disabled: store.checking || store.phase === 'loading' || !manager(),
-              onClick: () => { checkAll() },
+              onClick: () => { checkAll({ force: true }) },
             }, store.checking ? progressText : '检查更新')))
 
         const notices = []

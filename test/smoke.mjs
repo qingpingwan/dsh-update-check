@@ -267,6 +267,20 @@ must('primary button text uses label-primary-foreground token', source.includes(
 must('primary button fill uses button-primary-fill token', source.includes('--dsw-alias-button-primary-fill'))
 must('no hardcoded white-on-brand button', !/\.dpu-btn-primary\s*\{[^}]*#fff/i.test(source))
 
+// --- manual "检查更新" must force a fresh sweep even when cached results are done ---
+console.log('\n--- manual check-for-updates ---')
+const callsBeforeManual = stats.listCalls
+const manualCheck = findAll(tree, (n) => n.type === 'button' && textOf(n) === '检查更新')[0]
+must('header exposes a 检查更新 button', !!manualCheck)
+await manualCheck.props.onClick()
+await sleep(50)
+tree = renderTree()
+flat = textOf(tree)
+must('manual check shows in-flight progress', /检查中|等待检查/.test(flat), flat.slice(0, 200))
+await sleep(1200)
+tree = renderTree()
+must('manual 检查更新 re-queries every updatable plugin', stats.listCalls - callsBeforeManual === 6, stats.listCalls - callsBeforeManual)
+
 // --- search filter ---
 const search = findAll(tree, (n) => n.type === 'input')[0]
 search.props.onChange({ target: { value: 'meme' } })

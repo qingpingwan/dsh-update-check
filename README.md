@@ -34,7 +34,7 @@ Only **third-party plugins** are listed (built-in plugins ship with DSH and cann
 2. **Every candidate version's DSH range** — the version dropdown marks each entry "compatible / incompatible with current DSH" plus its concrete supported range.
 3. **Current DSH version** — the banner shows the running DSH version for comparison against each candidate's supported range.
 4. **Compatible-first default** — the dropdown pre-selects the newest version compatible with your current DSH (marked "推荐"), not blindly the newest; when no candidate is compatible nothing is pre-selected.
-5. **Cached results** — the last sweep is saved locally and restored on reopen; a fresh auto-check only runs when results are missing or older than 6 hours, or on demand via 检查更新.
+5. **Cached results** — the last sweep is saved locally and restored on reopen; a fresh auto-check only runs when results are missing or older than 6 hours. The **检查更新** button always forces a fresh sweep of every updatable plugin, even when cached results are already complete.
 6. **Batch update** — queues every upgradable plugin at its default target, installs one at a time with live progress; the queue is memory-only.
 7. Search, paging (10/20/50); git/link installs are labelled and left alone.
 

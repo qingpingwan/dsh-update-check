@@ -1,6 +1,6 @@
 {
   "name": "dsh-update-check",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "插件和更新：并发检查所有已安装插件的版本与 DSH 兼容范围，默认选择兼容当前 DSH 的最新插件版本，按队列批量升级并实时显示进度。",
   "icon": "icon.png",
   "license": "MIT",
